@@ -2,7 +2,9 @@ import { Database } from 'bun:sqlite';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 
-const dataDirectory = join(import.meta.dir, '../data');
+// Pada hosting, arahkan DATA_DIR ke volume persisten (contoh: /data).
+// Saat lokal, database tetap berada di backend/data.
+const dataDirectory = process.env.DATA_DIR || join(import.meta.dir, '../data');
 mkdirSync(dataDirectory, { recursive: true });
 
 export const db = new Database(join(dataDirectory, 'kossync.sqlite'), {

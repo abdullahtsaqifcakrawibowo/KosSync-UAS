@@ -1,4 +1,5 @@
-const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:3001';
+// Lokal: arahkan ke Bun di localhost. Produksi: gunakan origin/domain yang sama.
+const API_URL = import.meta.env.VITE_API_URL ?? (import.meta.env.DEV ? 'http://localhost:3001' : '');
 
 async function request(path, options = {}) {
   let response;

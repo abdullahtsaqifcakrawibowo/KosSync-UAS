@@ -1,6 +1,9 @@
 import { db } from './db.js';
+import { extname, join, resolve, sep } from 'node:path';
 
 const PORT = Number(process.env.PORT || 3001);
+const HOST = process.env.HOST || '0.0.0.0';
+const FRONTEND_DIST = resolve(import.meta.dir, '../../frontend/dist');
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
@@ -278,7 +281,44 @@ function handleComplaints(method, id, request) {
   return null;
 }
 
+async function serveFrontend(pathname) {
+  let decodedPath;
+  try {
+    decodedPath = decodeURIComponent(pathname);
+  } catch {
+    return new Response('Bad Request', { status: 400 });
+  }
+
+  const relativePath = decodedPath.replace(/^\/+/, '') || 'index.html';
+  const baseDirectory = FRONTEND_DIST;
+  const requestedFile = resolve(baseDirectory, relativePath);
+
+  // Cegah path traversal agar file di luar folder hasil build tidak dapat dibaca.
+  if (requestedFile !== baseDirectory && !requestedFile.startsWith(`${baseDirectory}${sep}`)) {
+    return new Response('Not Found', { status: 404 });
+  }
+
+  const file = Bun.file(requestedFile);
+  if (await file.exists()) {
+    const isHtml = extname(requestedFile).toLowerCase() === '.html';
+    return new Response(file, {
+      headers: { 'Cache-Control': isHtml ? 'no-cache' : 'public, max-age=31536000, immutable' }
+    });
+  }
+
+  // Fallback untuk route aplikasi satu halaman (SPA).
+  if (!extname(relativePath)) {
+    const indexFile = Bun.file(join(baseDirectory, 'index.html'));
+    if (await indexFile.exists()) {
+      return new Response(indexFile, { headers: { 'Cache-Control': 'no-cache' } });
+    }
+  }
+
+  return new Response('Not Found', { status: 404 });
+}
+
 Bun.serve({
+  hostname: HOST,
   port: PORT,
   async fetch(request) {
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: corsHeaders });
@@ -289,27 +329,33 @@ Bun.serve({
       return json({ status: 'ok', application: 'KosSync API', database: 'SQLite aktif' });
     }
 
-    const match = path.match(/^\/api\/(rooms|tenants|bills|complaints)(?:\/(\d+))?$/);
-    if (!match) return json({ message: 'Endpoint tidak ditemukan.' }, 404);
+    if (path === '/api' || path.startsWith('/api/')) {
+      const match = path.match(/^\/api\/(rooms|tenants|bills|complaints)(?:\/(\d+))?$/);
+      if (!match) return json({ message: 'Endpoint tidak ditemukan.' }, 404);
 
-    const resource = match[1];
-    const id = match[2] ? Number(match[2]) : null;
+      const resource = match[1];
+      const id = match[2] ? Number(match[2]) : null;
 
-    try {
-      let result = null;
-      if (resource === 'rooms') result = handleRooms(request.method, id, request);
-      if (resource === 'tenants') result = handleTenants(request.method, id, request);
-      if (resource === 'bills') result = handleBills(request.method, id, request);
-      if (resource === 'complaints') result = handleComplaints(request.method, id, request);
-      return (await result) || json({ message: 'Metode HTTP tidak didukung.' }, 405);
-    } catch (error) {
-      const status = error.status || (String(error.message).includes('UNIQUE constraint failed') ? 409 : 500);
-      const message = status === 500 ? 'Terjadi kesalahan pada server. Periksa terminal backend.' : error.message;
-      console.error(`[${request.method} ${path}]`, error);
-      return json({ message }, status);
+      try {
+        let result = null;
+        if (resource === 'rooms') result = handleRooms(request.method, id, request);
+        if (resource === 'tenants') result = handleTenants(request.method, id, request);
+        if (resource === 'bills') result = handleBills(request.method, id, request);
+        if (resource === 'complaints') result = handleComplaints(request.method, id, request);
+        return (await result) || json({ message: 'Metode HTTP tidak didukung.' }, 405);
+      } catch (error) {
+        const status = error.status || (String(error.message).includes('UNIQUE constraint failed') ? 409 : 500);
+        const message = status === 500 ? 'Terjadi kesalahan pada server. Periksa log backend.' : error.message;
+        console.error(`[${request.method} ${path}]`, error);
+        return json({ message }, status);
+      }
     }
+
+    if (request.method === 'GET' || request.method === 'HEAD') {
+      return serveFrontend(path);
+    }
+    return json({ message: 'Metode HTTP tidak didukung.' }, 405);
   }
 });
 
-console.log(`KosSync API berjalan di http://localhost:${PORT}`);
-console.log('Pemeriksaan API: http://localhost:3001/api/health');
+console.log(`KosSync berjalan pada ${HOST}:${PORT}`);
